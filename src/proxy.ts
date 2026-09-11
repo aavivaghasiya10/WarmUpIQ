@@ -27,7 +27,32 @@ export async function proxy(request: NextRequest) {
   );
 
   // Refresh the auth token
-  await supabase.auth.getUser();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  // UX-only redirect layer: avoids briefly flashing a protected page before
+  // bouncing to /login. This is NOT the real security boundary — every
+  // protected page re-checks auth.getUser() itself, and Postgres RLS is what
+  // actually protects the data regardless of what this middleware does.
+  const { pathname } = request.nextUrl;
+  const isAuthEntryRoute = pathname === "/login" || pathname === "/sign-up";
+  const isAuthRoute = isAuthEntryRoute || pathname.startsWith("/auth/");
+  // "/" serves the marketing landing when signed out and the generator when
+  // signed in, so it must stay reachable without a session.
+  const isPublicRoute = isAuthRoute || pathname === "/";
+
+  if (!user && !isPublicRoute) {
+    const url = request.nextUrl.clone();
+    url.pathname = "/login";
+    return NextResponse.redirect(url);
+  }
+
+  if (user && isAuthEntryRoute) {
+    const url = request.nextUrl.clone();
+    url.pathname = "/";
+    return NextResponse.redirect(url);
+  }
 
   return response;
 }

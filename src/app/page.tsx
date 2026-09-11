@@ -1,24 +1,48 @@
-import Link from "next/link";
+import { redirect } from "next/navigation";
+import { FinalCta } from "~/components/marketing/final-cta";
+import { Hero } from "~/components/marketing/hero";
+import { HowItWorks } from "~/components/marketing/how-it-works";
+import { Personalization } from "~/components/marketing/personalization";
+import { SportsIndex } from "~/components/marketing/sports-index";
+import { WhyItMatters } from "~/components/marketing/why-it-matters";
+import { WarmupFlow } from "~/components/warmup/warmup-flow";
+import { createClient } from "~/lib/supabase/server";
+import { getSports } from "~/lib/warmup/data";
 
-export default function Home() {
+export default async function Home() {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  // Signed out, "/" is the marketing landing. Signed in, it is the generator —
+  // which is what the app has always been at this route.
+  if (!user) {
+    return (
+      <main>
+        <Hero />
+        <Personalization />
+        <HowItWorks />
+        <SportsIndex />
+        <WhyItMatters />
+        <FinalCta />
+      </main>
+    );
+  }
+
+  const { data: profile } = await supabase
+    .from("profiles")
+    .select("id, age")
+    .eq("id", user.id)
+    .maybeSingle();
+  if (!profile) redirect("/onboarding");
+  if (profile.age === null) redirect("/onboarding/details");
+
+  const sports = await getSports();
+
   return (
-    <main className="flex min-h-[calc(100vh-3.5rem)] flex-col items-center justify-center gap-8 p-8">
-      <div className="flex flex-col items-center gap-4 text-center">
-        <h1 className="text-4xl font-bold tracking-tight">
-          Welcome to your Lumos App
-        </h1>
-        <p className="max-w-md text-lg text-muted-foreground">
-          A starter template with a notes app backed by localStorage. Get
-          started by exploring the{" "}
-          <Link href="/notes" className="underline hover:text-foreground">
-            Notes
-          </Link>{" "}
-          page or editing{" "}
-          <code className="rounded bg-muted px-2 py-1 font-mono text-sm">
-            src/app/page.tsx
-          </code>
-        </p>
-      </div>
+    <main>
+      <WarmupFlow sports={sports} />
     </main>
   );
 }
