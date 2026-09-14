@@ -2,6 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { z } from "zod";
+import type { PrimaryGoal } from "~/lib/profile/schema";
 import { createClient } from "~/lib/supabase/server";
 import {
   chooseSwapWithAi,
@@ -13,6 +14,7 @@ import {
   bestEffortRoutine,
   buildSwapCandidates,
   deriveInjuryFlagsFromNotes,
+  equipmentNoteFor,
   generateRulesBasedRoutine,
   normalizeExerciseName,
   toGeneratedRoutine,
@@ -33,9 +35,10 @@ import {
  * failure degrades silently to a best-effort rules-engine routine — this
  * action must never throw for a UX reason, only for genuinely invalid input.
  *
- * Height/weight/age/previous injuries are looked up server-side from the
- * caller's own profile rather than accepted from the client — the client can
- * no longer supply (or spoof) this personalization/medical-history data.
+ * Height, weight, age, training goal and previous injuries are looked up
+ * server-side from the caller's own profile rather than accepted from the
+ * client — the client can no longer supply (or spoof) this
+ * personalization/medical-history data.
  */
 export async function generateRoutine(
   input: RoutineRequestInput,
@@ -104,7 +107,7 @@ async function resolveRequest(
 
   const { data: profile } = await supabase
     .from("profiles")
-    .select("height_cm, weight_kg, age, previous_injuries")
+    .select("height_cm, weight_kg, age, primary_goal, previous_injuries")
     .eq("id", user.id)
     .maybeSingle();
 
@@ -125,6 +128,7 @@ async function resolveRequest(
       heightCm: profile?.height_cm ?? undefined,
       weightKg: profile?.weight_kg ?? undefined,
       age: profile?.age ?? undefined,
+      primaryGoal: (profile?.primary_goal as PrimaryGoal | null) ?? undefined,
       previousInjuries,
     },
   };
@@ -194,5 +198,9 @@ export async function swapExercise(
     icon: isExerciseIconName(chosen.icon) ? chosen.icon : "Activity",
     durationSeconds,
     illustrationSlug: chosen.illustrationSlug,
+    // A swapped-in exercise gets the same "the bench shown is optional" note a
+    // generated one would; without this the note vanishes the moment an
+    // athlete swaps something.
+    equipmentNote: equipmentNoteFor(chosen, req.equipment),
   };
 }

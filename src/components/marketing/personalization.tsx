@@ -155,19 +155,14 @@ export function Personalization() {
     >
       <div className="mx-auto max-w-[86rem]">
         <Reveal>
-          <div className="grid gap-6 lg:grid-cols-12 lg:items-end">
-            <div className="lg:col-span-7">
-              <p className="eyebrow text-muted-foreground">
-                01 — Personalization
-              </p>
-              <h2 className="display mt-5 max-w-[15ch] text-[clamp(2.25rem,5.6vw,4.25rem)]">
-                You choose five things. We build the{" "}
-                <em className="text-primary italic">rest.</em>
-              </h2>
-            </div>
-            <p className="max-w-md text-[1.0625rem] text-muted-foreground leading-[1.65] lg:col-span-5 lg:pb-2">
-              Try it — every change here changes the warm-up you&apos;d get.
+          <div>
+            <p className="eyebrow text-muted-foreground">
+              01 — Personalization
             </p>
+            <h2 className="display mt-5 max-w-[15ch] text-[clamp(2.25rem,5.6vw,4.25rem)]">
+              You choose five things. We build the{" "}
+              <em className="text-primary italic">rest.</em>
+            </h2>
           </div>
         </Reveal>
 

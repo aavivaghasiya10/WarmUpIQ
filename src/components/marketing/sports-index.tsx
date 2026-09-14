@@ -9,7 +9,7 @@ import { Reveal } from "./reveal";
 const CONTRASTS = [
   {
     name: "Volleyball",
-    slug: "seal-jack",
+    slug: "pike-push-up",
     emphasis: "Overhead shoulder, thoracic rotation, take-off",
   },
   {
@@ -33,17 +33,12 @@ export function SportsIndex() {
       <div className="rounded-[1.5rem] bg-peach px-6 py-14 text-peach-foreground sm:rounded-[2rem] sm:px-10 sm:py-16 lg:rounded-[2.5rem] lg:px-16 lg:py-20">
         <div className="mx-auto max-w-[74rem]">
           <Reveal>
-            <div className="grid gap-6 lg:grid-cols-12 lg:items-end">
-              <div className="lg:col-span-7">
-                <p className="eyebrow text-peach-muted">03 — Sport-specific</p>
-                <h2 className="display mt-5 max-w-[16ch] text-[clamp(2.25rem,5.6vw,4.25rem)]">
-                  A volleyball warm-up isn&apos;t a{" "}
-                  <em className="text-primary italic">soccer</em> one.
-                </h2>
-              </div>
-              <p className="max-w-md text-[1.0625rem] text-peach-muted leading-[1.65] lg:col-span-5 lg:pb-2">
-                Each sport breaks down in a different place.
-              </p>
+            <div>
+              <p className="eyebrow text-peach-muted">03 — Sport-specific</p>
+              <h2 className="display mt-5 max-w-[16ch] text-[clamp(2.25rem,5.6vw,4.25rem)]">
+                A volleyball warm-up isn&apos;t a{" "}
+                <em className="text-primary italic">soccer</em> one.
+              </h2>
             </div>
           </Reveal>
 

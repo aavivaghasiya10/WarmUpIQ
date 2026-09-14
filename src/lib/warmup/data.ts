@@ -1,6 +1,6 @@
 import { cache } from "react";
 import { createClient } from "~/lib/supabase/server";
-import type { BodyFocus, Exercise, Sport } from "./schema";
+import type { BodyFocus, Exercise, MovementType, Sport } from "./schema";
 
 export const getSports = cache(async (): Promise<Sport[]> => {
   const supabase = await createClient();
@@ -27,7 +27,7 @@ export const getExercisePool = cache(async (): Promise<Exercise[]> => {
   const { data, error } = await supabase
     .from("exercises")
     .select(
-      "id, name, instructions, icon, body_focus, sport_tags, intensity_min, intensity_max, duration_seconds, contraindications, illustration_slug, equipment",
+      "id, name, instructions, icon, body_focus, sport_tags, intensity_min, intensity_max, duration_seconds, contraindications, illustration_slug, equipment_required, equipment_optional, movement_type",
     );
 
   if (error) {
@@ -46,6 +46,8 @@ export const getExercisePool = cache(async (): Promise<Exercise[]> => {
     durationSeconds: row.duration_seconds,
     contraindications: row.contraindications,
     illustrationSlug: row.illustration_slug,
-    equipment: row.equipment,
+    equipmentRequired: row.equipment_required,
+    equipmentOptional: row.equipment_optional,
+    movementType: row.movement_type as MovementType,
   }));
 });

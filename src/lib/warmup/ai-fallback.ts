@@ -4,13 +4,29 @@ import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import { env } from "~/env";
-import { effectiveInjuryFlagsFor } from "./rules-engine";
+import type { PrimaryGoal } from "~/lib/profile/schema";
+import { bodyMassIndex, effectiveInjuryFlagsFor } from "./rules-engine";
 import type { Exercise, RoutineRequest } from "./schema";
 
 const AI_TIMEOUT_MS = 8_000;
 /** Enough context to choose well without a prompt that costs more than it earns. */
 const SHORTLIST_LIMIT = 60;
 
+const GOAL_DESCRIPTION: Record<PrimaryGoal, string> = {
+  injury_prevention:
+    "injury prevention — favour mobility and activation work over explosive work",
+  performance:
+    "performance — favour loaded and explosive work once they are warm",
+  general_fitness: "general fitness — a balanced warm-up",
+};
+
+/**
+ * Everything the athlete told us, in the same words the rules engine scores on.
+ *
+ * Height and weight are here as well as in the ranking because the model can
+ * use them for judgement the score cannot: a tall athlete and a short one do
+ * not get the same value out of the same movement even when both are safe.
+ */
 function describeAthlete(req: RoutineRequest): string {
   const injuries = effectiveInjuryFlagsFor(req);
   const parts = [
@@ -22,6 +38,9 @@ function describeAthlete(req: RoutineRequest): string {
       ? `Equipment available: ${req.equipment.join(", ")} (plus bodyweight)`
       : "Equipment available: none — bodyweight only",
   ];
+  if (req.primaryGoal) {
+    parts.push(`Training for: ${GOAL_DESCRIPTION[req.primaryGoal]}`);
+  }
   if (injuries.length > 0)
     parts.push(`Areas to protect: ${injuries.join(", ")}`);
   if (req.injuryNotes) parts.push(`In their own words: "${req.injuryNotes}"`);
@@ -29,6 +48,15 @@ function describeAthlete(req: RoutineRequest): string {
     parts.push(`Injury history on file: "${req.previousInjuries}"`);
   }
   if (req.age) parts.push(`Age: ${req.age}`);
+
+  const bmi = bodyMassIndex(req.heightCm, req.weightKg);
+  const body = [
+    req.heightCm ? `${Math.round(req.heightCm)} cm` : null,
+    req.weightKg ? `${Math.round(req.weightKg)} kg` : null,
+    bmi ? `BMI ${bmi.toFixed(1)}` : null,
+  ].filter(Boolean);
+  if (body.length > 0) parts.push(`Build: ${body.join(", ")}`);
+
   return parts.join("\n");
 }
 
@@ -36,7 +64,7 @@ function menu(candidates: Exercise[]): string {
   return candidates
     .map(
       (e) =>
-        `- ${e.id}: ${e.name} | targets: ${e.bodyFocus.join("/")} | equipment: ${e.equipment} | intensity ${e.intensityMin}-${e.intensityMax} | ${e.durationSeconds}s`,
+        `- ${e.id}: ${e.name} | stage: ${e.movementType} | targets: ${e.bodyFocus.join("/")} | equipment: ${e.equipmentRequired.join(" + ") || "none"} | intensity ${e.intensityMin}-${e.intensityMax} | ${e.durationSeconds}s`,
     )
     .join("\n");
 }
@@ -87,7 +115,9 @@ export async function selectRoutineWithAi(params: {
           "specific demands of their sport, respect the body focus they asked for, and " +
           "pay attention to anything they said about pain or injury — avoid options that " +
           "load an area they mentioned, even if the option is technically permitted. " +
-          "Order the routine from general warming movements to sport-specific ones. " +
+          "Order the routine by its ramp stage — raise, then mobility, then activation, " +
+          "then strength, then power — and within that, from general movements to " +
+          "sport-specific ones. Respect what they are training for. " +
           "Never choose the same exercise twice. Do not give medical advice.",
         messages: [
           {

@@ -1,21 +1,23 @@
 import { Reveal } from "./reveal";
 
+/* Four answers to one question: what does the app actually do with what you
+   tell it. Each label names the input, each body says what changes. */
 const POINTS = [
   {
-    label: "Every sport is different",
-    body: "Cutting sports need the hips. Overhead sports need the shoulders.",
+    label: "Your sport",
+    body: "Cutting and sprinting load the hips. Throwing and serving load the shoulders.",
   },
   {
-    label: "Time changes the plan",
-    body: "Five minutes and twenty minutes call for different routines.",
+    label: "Your time",
+    body: "Five minutes and twenty minutes are not the same routine.",
   },
   {
-    label: "You use what you have",
-    body: "Bodyweight always works. Equipment is a bonus, never a requirement.",
+    label: "Your equipment",
+    body: "With nothing at all it still works. Whatever you have gets used.",
   },
   {
-    label: "Your body has history",
-    body: "An old injury changes what you should and shouldn't load.",
+    label: "Your injuries",
+    body: "Tell us what hurts and we leave those movements out.",
   },
 ];
 
@@ -29,9 +31,9 @@ export function WhyItMatters() {
         <Reveal>
           <p className="eyebrow text-muted-foreground">04 — Why it matters</p>
           <blockquote className="display mt-8 max-w-[20ch] text-[clamp(2.4rem,6.8vw,5.25rem)]">
-            {/* Keep the compound from breaking across lines at "warm-". */}A
-            generic <span className="whitespace-nowrap">warm-up</span> prepares
-            a <em className="text-primary italic">generic</em> athlete.
+            {/* Keep the compound from breaking across lines at "warm-". */}No
+            two athletes need the <em className="text-primary italic">same</em>{" "}
+            <span className="whitespace-nowrap">warm-up</span>.
           </blockquote>
         </Reveal>
 

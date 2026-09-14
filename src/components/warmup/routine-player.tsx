@@ -1,6 +1,13 @@
 "use client";
 
-import { ChevronLeft, ChevronRight, Pause, Play, Repeat2 } from "lucide-react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Info,
+  Pause,
+  Play,
+  Repeat2,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "~/components/ui/button";
 import { Progress } from "~/components/ui/progress";
@@ -177,6 +184,16 @@ export function RoutinePlayer({
             </li>
           ))}
         </ol>
+
+        {/* Only set when the demonstration shows equipment this athlete didn't
+            tick. Anything genuinely required never reaches a routine, so this
+            can always be read as reassurance rather than a warning. */}
+        {currentExercise.equipmentNote && (
+          <p className="mt-5 flex items-start gap-2 rounded-xl border border-border/70 bg-sand px-4 py-3 text-[0.9375rem] text-muted-foreground leading-snug">
+            <Info aria-hidden className="mt-0.5 size-4 shrink-0 text-primary" />
+            {currentExercise.equipmentNote}
+          </p>
+        )}
 
         {hasStarted ? (
           <div className="mt-8">

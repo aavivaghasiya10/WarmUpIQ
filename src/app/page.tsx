@@ -35,8 +35,7 @@ export default async function Home() {
     .select("id, age")
     .eq("id", user.id)
     .maybeSingle();
-  if (!profile) redirect("/onboarding");
-  if (profile.age === null) redirect("/onboarding/details");
+  if (!profile || profile.age === null) redirect("/onboarding");
 
   const sports = await getSports();
 

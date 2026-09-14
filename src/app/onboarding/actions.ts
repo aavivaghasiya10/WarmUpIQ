@@ -17,8 +17,10 @@ export async function completeOnboarding(input: ProfileInput) {
     id: user.id,
     name: parsed.name,
     email: user.email,
+    age: parsed.age,
     height_cm: parsed.heightCm,
     weight_kg: parsed.weightKg,
+    primary_goal: parsed.primaryGoal,
     updated_at: new Date().toISOString(),
   });
 
@@ -26,5 +28,6 @@ export async function completeOnboarding(input: ProfileInput) {
     throw new Error(`Failed to save profile: ${error.message}`);
   }
 
-  redirect("/onboarding/details");
+  // Straight to the generator — the personalization step lives there.
+  redirect("/");
 }

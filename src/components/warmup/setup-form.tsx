@@ -32,10 +32,10 @@ import { cn } from "~/lib/utils";
 import {
   BODY_FOCUS_VALUES,
   type BodyFocus,
+  EQUIPMENT_GROUPS,
   type Equipment,
   INJURY_NOTES_MAX_LENGTH,
   type RoutineRequestInput,
-  SELECTABLE_EQUIPMENT_VALUES,
   SESSION_MINUTES_MAX,
   SESSION_MINUTES_MIN,
   SESSION_MINUTES_STEP,
@@ -62,6 +62,10 @@ const EQUIPMENT_LABELS: Record<Equipment, string> = {
   agility_ladder: "Agility Ladder",
   barbell: "Barbell",
   stability_ball: "Stability Ball",
+  bench_step: "Bench or Step",
+  pull_up_bar: "Pull-Up Bar",
+  doorway: "Doorway",
+  wall: "Clear Wall",
 };
 
 export function SetupForm({
@@ -250,38 +254,50 @@ export function SetupForm({
           </span>
         </div>
         <p className="text-muted-foreground text-xs">
-          Select all the equipment you have — tap again to remove. Leave
-          everything off for a bodyweight warm-up.
+          Tick only what you actually have — anything you leave off is never
+          used. Leave it all off for a warm-up that needs nothing but the floor.
         </p>
-        <ToggleGroup
-          type="multiple"
-          variant="outline"
-          spacing={2}
-          value={equipment}
-          onValueChange={(value) => setEquipment(value as Equipment[])}
-          className="grid w-full grid-cols-2 gap-2 sm:grid-cols-3"
-        >
-          {SELECTABLE_EQUIPMENT_VALUES.map((item) => (
-            <ToggleGroupItem
-              key={item}
-              value={item}
-              className="h-auto min-w-0 flex-1 justify-start gap-2 whitespace-normal py-2 text-left text-xs leading-tight sm:text-sm"
-            >
-              <span
-                aria-hidden
-                className={cn(
-                  "flex size-4 shrink-0 items-center justify-center rounded-[4px] border transition-colors",
-                  equipment.includes(item)
-                    ? "border-primary bg-primary text-primary-foreground"
-                    : "border-input",
-                )}
+        {/* Grouped rather than one wall of checkboxes: three short lists are
+            quicker to scan than eleven items in a grid, and "Around you" is
+            where a bench, a doorframe and a wall belong — they are equipment
+            as far as the generator is concerned, but nobody thinks of them
+            as kit. */}
+        <div className="flex flex-col gap-3">
+          {EQUIPMENT_GROUPS.map((group) => (
+            <div key={group.label} className="flex flex-col gap-1.5">
+              <p className="eyebrow text-muted-foreground">{group.label}</p>
+              <ToggleGroup
+                type="multiple"
+                variant="outline"
+                spacing={2}
+                value={equipment}
+                onValueChange={(value) => setEquipment(value as Equipment[])}
+                className="grid w-full grid-cols-2 gap-2 sm:grid-cols-4"
               >
-                {equipment.includes(item) && <Check className="size-3" />}
-              </span>
-              {EQUIPMENT_LABELS[item]}
-            </ToggleGroupItem>
+                {group.items.map((item) => (
+                  <ToggleGroupItem
+                    key={item}
+                    value={item}
+                    className="h-auto min-w-0 flex-1 justify-start gap-2 whitespace-normal py-2 text-left text-xs leading-tight sm:text-sm"
+                  >
+                    <span
+                      aria-hidden
+                      className={cn(
+                        "flex size-4 shrink-0 items-center justify-center rounded-[4px] border transition-colors",
+                        equipment.includes(item)
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : "border-input",
+                      )}
+                    >
+                      {equipment.includes(item) && <Check className="size-3" />}
+                    </span>
+                    {EQUIPMENT_LABELS[item]}
+                  </ToggleGroupItem>
+                ))}
+              </ToggleGroup>
+            </div>
           ))}
-        </ToggleGroup>
+        </div>
       </div>
 
       <div className="flex flex-col gap-2">

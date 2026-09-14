@@ -1,5 +1,21 @@
 import { z } from "zod";
+import { PRIMARY_GOAL_VALUES } from "~/lib/profile/schema";
 import { EXERCISE_ICON_NAMES } from "./icons";
+
+/**
+ * The stage of a warm-up a movement belongs to, in the order a routine runs
+ * them: raise the heart rate, open the joints, switch the muscles on, load
+ * the patterns, then move fast. Stored per exercise, and the reason a routine
+ * ramps rather than arriving in a random order.
+ */
+export const MOVEMENT_TYPE_VALUES = [
+  "raise",
+  "mobility",
+  "activation",
+  "strength",
+  "power",
+] as const;
+export type MovementType = (typeof MOVEMENT_TYPE_VALUES)[number];
 
 export const BODY_FOCUS_VALUES = [
   "legs",
@@ -24,9 +40,14 @@ export const SESSION_MINUTES_MIN = 5;
 export const SESSION_MINUTES_MAX = 30;
 export const SESSION_MINUTES_STEP = 5;
 
-// "none" (bodyweight) is the always-available baseline and isn't a selectable
-// value here — an empty array means bodyweight-only, matching injuryFlags'
+// Bodyweight is the always-available baseline and isn't a value here — an
+// empty array means the athlete has nothing, matching injuryFlags'
 // empty-means-none convention.
+//
+// `bench_step`, `pull_up_bar`, `doorway` and `wall` look like scenery rather
+// than equipment, which is exactly why they are here: a bench, a doorframe and
+// a wall were all being silently assumed, so an athlete who said "no equipment"
+// was handed wall sits and doorway rows.
 export const EQUIPMENT_VALUES = [
   "resistance_band",
   "dumbbells",
@@ -38,27 +59,65 @@ export const EQUIPMENT_VALUES = [
   "agility_ladder",
   "barbell",
   "stability_ball",
+  "bench_step",
+  "pull_up_bar",
+  "doorway",
+  "wall",
 ] as const;
 export type Equipment = (typeof EQUIPMENT_VALUES)[number];
 
 /**
- * The equipment actually offered in the setup form.
+ * The equipment the setup form offers, grouped the way an athlete would think
+ * about it rather than as one flat wall of checkboxes.
  *
- * Every exercise must have its own verified illustration, and the illustration
- * library has nothing for medicine balls, foam rollers, cones, or agility
- * ladders — so there are no exercises for them, and offering them would be a
- * control that silently does nothing. They stay in `EQUIPMENT_VALUES` (saved
- * routines and the column's check constraint still reference them) but are not
- * selectable until there is art to back them.
+ * Medicine balls, foam rollers, cones and agility ladders are deliberately
+ * absent: every exercise needs its own verified illustration and the source
+ * library has none for them, so offering them would be a control that silently
+ * does nothing. They stay in `EQUIPMENT_VALUES` so older saved requests still
+ * parse.
  */
-export const SELECTABLE_EQUIPMENT_VALUES = [
-  "resistance_band",
-  "dumbbells",
-  "kettlebell",
-  "barbell",
-  "jump_rope",
-  "stability_ball",
-] as const satisfies readonly Equipment[];
+/**
+ * How each piece of kit is described when the athlete is told it's optional.
+ * Phrased as the thing in the picture, because that's what prompted the
+ * question — someone looking at a bench they haven't got.
+ */
+export const OPTIONAL_EQUIPMENT_LABELS: Partial<
+  Record<Equipment, { noun: string; plural: boolean }>
+> = {
+  dumbbells: { noun: "weights", plural: true },
+  bench_step: { noun: "bench", plural: false },
+  wall: { noun: "rail", plural: false },
+  agility_ladder: { noun: "ladder", plural: false },
+  pull_up_bar: { noun: "bar", plural: false },
+  resistance_band: { noun: "band", plural: false },
+  stability_ball: { noun: "ball", plural: false },
+  kettlebell: { noun: "kettlebell", plural: false },
+  barbell: { noun: "bar", plural: false },
+  jump_rope: { noun: "rope", plural: false },
+  medicine_ball: { noun: "ball", plural: false },
+  foam_roller: { noun: "roller", plural: false },
+  cones: { noun: "cones", plural: true },
+  doorway: { noun: "doorframe", plural: false },
+};
+
+export const EQUIPMENT_GROUPS = [
+  {
+    label: "Weights",
+    items: ["dumbbells", "kettlebell", "barbell"],
+  },
+  {
+    label: "Gear",
+    items: ["resistance_band", "jump_rope", "stability_ball"],
+  },
+  {
+    label: "Around you",
+    items: ["bench_step", "pull_up_bar", "doorway", "wall"],
+  },
+] as const satisfies readonly { label: string; items: readonly Equipment[] }[];
+
+export const SELECTABLE_EQUIPMENT_VALUES = EQUIPMENT_GROUPS.flatMap(
+  (group) => group.items,
+) as Equipment[];
 
 /** Free-text injury input is capped so it stays a note, not an essay. */
 export const INJURY_NOTES_MAX_LENGTH = 300;
@@ -81,6 +140,12 @@ export const RoutineRequestSchema = z.object({
   weightKg: z.number().positive().optional(),
   age: z.number().int().positive().optional(),
   previousInjuries: z.string().optional(),
+  /**
+   * What the athlete said they are training for, from their profile. Shifts
+   * the mix of ramp stages in the routine — injury prevention buys more
+   * mobility and activation work, performance buys more strength and power.
+   */
+  primaryGoal: z.enum(PRIMARY_GOAL_VALUES).optional(),
 });
 export type RoutineRequest = z.infer<typeof RoutineRequestSchema>;
 
@@ -93,6 +158,7 @@ export const RoutineRequestInputSchema = RoutineRequestSchema.omit({
   weightKg: true,
   age: true,
   previousInjuries: true,
+  primaryGoal: true,
   // Derived from injuryNotes server-side, so a client can't clear its own
   // injury exclusions by sending an empty list.
   injuryFlags: true,
@@ -110,6 +176,12 @@ export const GeneratedExerciseSchema = z.object({
   icon: z.enum(EXERCISE_ICON_NAMES as [string, ...string[]]),
   durationSeconds: z.number().int().positive().max(180),
   illustrationSlug: z.string().nullable().optional(),
+  /**
+   * Set when the illustration shows equipment this athlete doesn't have and
+   * the movement doesn't need — "The bench shown is optional." Absent when
+   * there is nothing to explain, which is the usual case.
+   */
+  equipmentNote: z.string().max(120).optional(),
 });
 export type GeneratedExercise = z.infer<typeof GeneratedExerciseSchema>;
 
@@ -143,7 +215,14 @@ export interface Exercise {
   durationSeconds: number;
   contraindications: string[];
   illustrationSlug: string | null;
-  equipment: string;
+  /** Everything needed to perform it. Empty means the floor and nothing else. */
+  equipmentRequired: string[];
+  /**
+   * Equipment the illustration shows but the movement does not need. Never
+   * filters; it only decides whether the athlete is told the kit is optional.
+   */
+  equipmentOptional: string[];
+  movementType: MovementType;
 }
 
 export interface SavedRoutine {

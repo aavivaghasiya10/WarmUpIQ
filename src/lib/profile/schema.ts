@@ -1,14 +1,5 @@
 import { z } from "zod";
 
-// Email is intentionally excluded — it's read-only, sourced from the
-// Google-verified identity, never independently editable.
-export const ProfileInputSchema = z.object({
-  name: z.string().trim().min(1).max(100),
-  heightCm: z.number().positive().max(300),
-  weightKg: z.number().positive().max(500),
-});
-export type ProfileInput = z.infer<typeof ProfileInputSchema>;
-
 export const PRIMARY_GOAL_VALUES = [
   "injury_prevention",
   "performance",
@@ -16,11 +7,18 @@ export const PRIMARY_GOAL_VALUES = [
 ] as const;
 export type PrimaryGoal = (typeof PRIMARY_GOAL_VALUES)[number];
 
-// Second onboarding step, shown after ProfileInputSchema — previousInjuries
-// is optional free text, everything else is required to complete the step.
-export const OnboardingDetailsSchema = z.object({
+// Onboarding is a single page, so everything the profile needs arrives at
+// once. Email is intentionally excluded — it's read-only, sourced from the
+// verified identity, never independently editable.
+//
+// Height and weight are metric here even though the form collects imperial:
+// the conversion happens in the form, via ~/lib/profile/units. The bounds are
+// exclusive to match the `profiles` check constraints exactly.
+export const ProfileInputSchema = z.object({
+  name: z.string().trim().min(1).max(100),
   age: z.number().int().min(1).max(119),
+  heightCm: z.number().positive().lt(300),
+  weightKg: z.number().positive().lt(500),
   primaryGoal: z.enum(PRIMARY_GOAL_VALUES),
-  previousInjuries: z.string().trim().max(500).optional(),
 });
-export type OnboardingDetailsInput = z.infer<typeof OnboardingDetailsSchema>;
+export type ProfileInput = z.infer<typeof ProfileInputSchema>;

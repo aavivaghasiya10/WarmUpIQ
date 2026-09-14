@@ -7,9 +7,10 @@
     "build": "next build",
     "start": "next start",
     "format": "biome format --write .",
-    "lint": "biome check . && node scripts/check-illustrations.mjs",
+    "lint": "biome check . && node scripts/check-illustrations.mjs && tsx scripts/check-personalization.ts",
     "typecheck": "tsc --noEmit",
-    "check:illustrations": "node scripts/check-illustrations.mjs"
+    "check:illustrations": "node scripts/check-illustrations.mjs",
+    "check:personalization": "tsx scripts/check-personalization.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.120.0",
@@ -38,6 +39,7 @@
     "@types/react-dom": "^19",
     "supabase": "^2.115.0",
     "tailwindcss": "^4",
+    "tsx": "^4.23.13",
     "typescript": "^5"
   },
   "packageManager": "npm@11.17.0"

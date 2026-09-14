@@ -7,7 +7,7 @@ option found had already gone offline. Revisit if that changes.
 
 ## What the app needs
 
-123 warm-up movements — dynamic mobility, activation and plyometric drills, not
+177 warm-up movements — dynamic mobility, activation and plyometric drills, not
 gym lifts. Each one needs a demonstration that matches its name, instructions
 and actual movement. A demonstration that is *close* is worse than useless: an
 athlete who copies the wrong movement is being actively misled.
@@ -20,7 +20,7 @@ the side of a pitch.
 
 | Source | Media | Warm-up drill coverage | Licence | Verdict |
 | --- | --- | --- | --- | --- |
-| [bryllim/workout-guide](https://github.com/bryllim/workout-guide) *(in use)* | 302 exercises × 3 frames, SVG + PNG | Good — arm circles, leg swings, high knees, skater hops, world's greatest stretch | CC BY-SA 4.0, attributed in the footer | **Chosen** |
+| [bryllim/workout-guide](https://github.com/bryllim/workout-guide) *(in use)* | 302 exercises × 3 frames, SVG + PNG (177 in use) | Good — arm circles, leg swings, high knees, skater hops, world's greatest stretch | CC BY-SA 4.0, attributed in the footer | **Chosen** |
 | [wger](https://github.com/wger-project/wger) | 78 videos for 949 exercises (8%) | Poor | CC BY-SA 3.0, but per-video and user-contributed | Rejected — coverage, and the videos are ~34 MB HEVC `.MOV`, unplayable in most browsers |
 | [ExerciseDB / AscendAPI](https://github.com/ExerciseDB/exercisedb-api) | 15k videos claimed | Gym-focused | Code AGPL-3.0; **media terms unstated** | Rejected — cannot confirm the right to use the media |
 | [MuscleWiki API](https://api.musclewiki.com/) | 7,700 videos | Unconfirmed for drills | $39.99–$99.99/mo; no redistribution; unversioned API | Rejected — cost + unconfirmed coverage |
@@ -61,5 +61,5 @@ repeat of "Butt Kicks" and "High Knees" looking like the same movement.
 YMove is the one worth a trial: HLS delivery, a stated stretching/mobility
 category, and white-labelling above the Pro tier. Before committing, get a
 trial key and check their catalogue against `supabase/seed.sql` exercise by
-exercise — if it cannot cover all 123, a hybrid would mean some exercises have
+exercise — if it cannot cover all 177, a hybrid would mean some exercises have
 video and others do not, which looks broken.

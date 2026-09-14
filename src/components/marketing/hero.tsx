@@ -71,7 +71,7 @@ export function Hero() {
           <div className="max-w-md lg:col-span-5 lg:pb-20">
             <p className="text-[1.0625rem] text-pretty leading-[1.65] sm:text-lg">
               Pick your sport, your focus, and how long you have. Get a warm-up
-              made for you — guided move by move.
+              made for you, guided move by move.
             </p>
 
             <div className="mt-7 flex flex-wrap items-center gap-x-7 gap-y-4">

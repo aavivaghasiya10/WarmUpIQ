@@ -26,10 +26,6 @@ export function FinalCta() {
           <h2 className="display mx-auto mt-7 max-w-[13ch] text-[clamp(2.75rem,8.5vw,6.25rem)] text-balance">
             Start moving with <em className="text-primary italic">purpose.</em>
           </h2>
-          <p className="mx-auto mt-6 max-w-[42ch] text-[1.0625rem] text-muted-foreground leading-[1.65]">
-            Set up once. Every warm-up after that is built for you.
-          </p>
-
           <div className="mt-9 flex flex-col items-center gap-5 sm:flex-row sm:justify-center sm:gap-10">
             <Link
               href="/sign-up"
