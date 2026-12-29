@@ -8,7 +8,7 @@ import {
   chooseSwapWithAi,
   selectRoutineWithAi,
 } from "~/lib/warmup/ai-fallback";
-import { getExercisePool } from "~/lib/warmup/data";
+import { getExercisePool, getSports } from "~/lib/warmup/data";
 import { isExerciseIconName } from "~/lib/warmup/icons";
 import {
   bestEffortRoutine,
@@ -113,6 +113,14 @@ async function resolveRequest(
 
   const previousInjuries = profile?.previous_injuries ?? undefined;
 
+  // The sport's category picks a demand profile for sports that haven't got
+  // one of their own, so a warm-up for water polo still ranks against the
+  // shape of a water sport rather than against nothing. Cached per request.
+  const sports = await getSports();
+  const sportCategory = sports.find(
+    (sport) => sport.id === input.sportId,
+  )?.category;
+
   return {
     userId: user.id,
     req: {
@@ -130,6 +138,7 @@ async function resolveRequest(
       age: profile?.age ?? undefined,
       primaryGoal: (profile?.primary_goal as PrimaryGoal | null) ?? undefined,
       previousInjuries,
+      sportCategory,
     },
   };
 }

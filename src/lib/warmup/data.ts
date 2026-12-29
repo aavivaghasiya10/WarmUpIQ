@@ -27,7 +27,7 @@ export const getExercisePool = cache(async (): Promise<Exercise[]> => {
   const { data, error } = await supabase
     .from("exercises")
     .select(
-      "id, name, instructions, icon, body_focus, sport_tags, intensity_min, intensity_max, duration_seconds, contraindications, illustration_slug, equipment_required, equipment_optional, movement_type",
+      "id, name, instructions, icon, body_focus, sport_tags, intensity_min, intensity_max, duration_seconds, contraindications, illustration_slug, equipment_required, equipment_optional, movement_type, movement_demands, complexity",
     );
 
   if (error) {
@@ -49,5 +49,7 @@ export const getExercisePool = cache(async (): Promise<Exercise[]> => {
     equipmentRequired: row.equipment_required,
     equipmentOptional: row.equipment_optional,
     movementType: row.movement_type as MovementType,
+    movementDemands: row.movement_demands ?? [],
+    complexity: row.complexity ?? 3,
   }));
 });

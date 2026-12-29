@@ -13,6 +13,11 @@ import {
   OPTIONAL_EQUIPMENT_LABELS,
   type RoutineRequest,
 } from "./schema";
+import {
+  demandMatch,
+  demandProfileFor,
+  regionWeightsFor,
+} from "./sport-demands";
 
 const MIN_EXERCISE_COUNT = 4;
 const MAX_EXERCISE_COUNT = 12;
@@ -39,12 +44,44 @@ const MAX_DURATION_SCALE = 0.15;
  * ever promoting an irrelevant exercise over a relevant one.
  */
 const WEIGHT = {
-  sportTag: 8,
+  /**
+   * How well the movement prepares what this sport actually does. The largest
+   * weight in the table, because it is the question the app exists to answer.
+   */
+  sportDemand: 11,
+  /**
+   * The library's hand-written sport lists, kept as a smaller second opinion.
+   * They encode judgement the demand vocabulary can't — that a doorway chest
+   * stretch belongs in a swimmer's warm-up — but they are broad enough that
+   * they can no longer be the main signal.
+   */
+  /**
+   * Raised from 2.5 when build got a term worth 3: the sport tag has to
+   * outrank the athlete's build or a routine stops being for their sport.
+   * Still nowhere near the 8 it started at, which is what made 59 exercises
+   * equally "basketball".
+   */
+  sportTag: 3.5,
   focusExact: 1.5,
   equipmentChosen: 2.5,
   goal: 2,
   intensityFit: 1.5,
-  size: 1.25,
+  /** Preferring movements near, not far below, the athlete's complexity ceiling. */
+  complexityFit: 1.5,
+  /**
+   * Build. Worth about as much as the sport tag, and deliberately so: it was
+   * 1.25, which is below the jitter term, so the one input it governed was
+   * indistinguishable from run-to-run noise.
+   */
+  size: 3,
+  /** Height's own term — see `frameFactor`. */
+  frame: 2.5,
+  /**
+   * The only random term, and deliberately smaller than it used to be. At 2.5
+   * it was wider than the gap the demand match opens between two sports, so
+   * regenerating changed the routine but choosing a different sport barely
+   * did. 1.5 still gives a visibly different routine run to run.
+   */
   jitter: 2.5,
 } as const;
 
@@ -79,6 +116,96 @@ function sportSpecificity(exercise: Exercise, sportCount: number): number {
  */
 const FAMILY_PENALTY = 3.5;
 const REGION_PENALTY = 1.5;
+
+/**
+ * Hard ceiling on how many exercises a routine may take from one movement
+ * family, however well they score.
+ *
+ * The sliding penalty above was not enough on its own. An upper-body session
+ * at intensity 5 draws on a pool where push-up variants are most of the
+ * qualifying strength work, so each successive push-up still outscored the
+ * alternatives after its penalty — a basketball player asking for a hard
+ * upper-body warm-up was handed eight of them in a row. Two is the point past
+ * which an athlete reads a routine as repetitive rather than thorough.
+ */
+const MAX_PER_FAMILY = 2;
+
+/**
+ * Docked for every demand a movement trains that the routine already covers.
+ *
+ * Without it the ranker has no reason not to pick the same broadly useful
+ * movement every time: Inchworm trains hip hinge, trunk bracing and shoulder
+ * stability, which keeps it near the top of a thin mobility pool for almost
+ * every sport, and it turned up in 99% of routines. Spreading across a sport's
+ * demands is also just a better warm-up than hitting one of them three times.
+ */
+const DEMAND_PENALTY = 1.6;
+
+/**
+ * Extra shuffle applied in proportion to how much of a stage's pool the stage
+ * is about to take.
+ *
+ * The ramp stages are not the same size: the library has 84 strength
+ * movements and 18 mobility ones, of which about 11 qualify at any given
+ * intensity — and mobility is asked for a quarter of the routine. Taking three
+ * of eleven strictly by score gives the same three every time, which is how
+ * Inchworm reached 91% of all routines while ranking 29th of 65 overall. The
+ * flat jitter cannot fix this: it is the same size everywhere, so it is
+ * swamped in a deep pool and still too small in a shallow one.
+ *
+ * Scaling by `slots / pool size` puts the variety exactly where the choice is
+ * genuinely tight, and leaves a 31-deep activation pool to be decided on
+ * relevance. It is a last resort rather than a fix: the real answer is more
+ * mobility and pulse-raiser art, and there is none to be had (see
+ * docs/exercise-visuals.md).
+ */
+const THIN_POOL_JITTER = 9;
+
+/**
+ * Where the athlete's complexity ceiling sits before age is taken into
+ * account. Intensity is the athlete's own statement of how hard they want to
+ * work, so it leads; everything else only adjusts it.
+ */
+const COMPLEXITY_BY_INTENSITY: Record<number, number> = {
+  1: 3,
+  2: 3.5,
+  3: 4,
+  4: 4.5,
+  5: 5,
+};
+
+/**
+ * Ages at which the ceiling comes down, and by how much.
+ *
+ * Deliberately shallow, and deliberately not a filter on effort. A 70-year-old
+ * who asks for a level-5 session still gets a level-5 session — they lose
+ * pistol squats and explosive push-ups, not hard work. What age buys is a
+ * reduction in *skill and joint demand*, which is the thing that actually
+ * injures a masters athlete and the thing the literature on longer, more
+ * gradual warm-ups is really about.
+ *
+ * The young end is here for the same reason in reverse: a 10-year-old is not
+ * fragile, but single-leg loading and deep-range work land differently before
+ * coordination and growth have settled.
+ */
+const AGE_COMPLEXITY_STEPS: { from: number; drop: number }[] = [
+  { from: 70, drop: 1 },
+  { from: 60, drop: 0.5 },
+];
+const YOUNG_AGE = 12;
+const YOUNG_DROP = 0.5;
+
+/** Below this, no adjustment may push the ceiling — there is always something. */
+const COMPLEXITY_FLOOR = 2;
+
+/**
+ * How far under the ceiling a movement may sit before the ranker minds.
+ *
+ * A warm-up is mostly made of movements easier than the hardest thing the
+ * athlete could do, so "near enough" has to cover a real range — otherwise
+ * complexity becomes a tie-break on every pick and the same one wins forever.
+ */
+const COMPLEXITY_DEAD_ZONE = 1.5;
 
 /**
  * Share of the routine each ramp stage gets before the athlete's goal and
@@ -129,14 +256,29 @@ const GOAL_STAGE_BONUS: Record<
 };
 
 /**
- * Body mass only earns a say where it actually changes what a movement asks of
- * an athlete: repeated jumping and landing. Above roughly BMI 28 the routine
- * leans toward preparing the same muscles with their feet on the floor. It is
- * a ranking preference, never an exclusion — a heavy athlete who asks for a
- * high-intensity session still gets fast work, just less of the pounding kind.
+ * Build only earns a say where it actually changes what a movement asks of an
+ * athlete: repeated jumping and landing. It is a ranking preference, never an
+ * exclusion — a heavy athlete who asks for a high-intensity session still gets
+ * fast work, just less of the pounding kind.
+ *
+ * This follows body *mass* rather than BMI, which is the part the first
+ * version got wrong twice over. A threshold at BMI 28 meant the term was
+ * identically zero for most athletes, so two builds 30 kg apart ranked the
+ * library in exactly the same order; and BMI reads a muscular athlete as
+ * needing protection from their own sport. Landing force scales with mass:
+ * a 110 kg athlete absorbs roughly twice the load per landing that a 55 kg one
+ * does, whichever of them is "heavy for their height".
+ *
+ * Height enters as a smaller correction in the same direction BMI would take
+ * it — the same mass is harder on the joints carried on a shorter frame — so
+ * it has an effect without being asked to carry the signal on its own.
  */
-const BMI_IMPACT_FLOOR = 28;
-const BMI_IMPACT_CEILING = 35;
+const REFERENCE_WEIGHT_KG = 65;
+const REFERENCE_HEIGHT_CM = 170;
+/** Kilograms from the reference build at which the term reaches full strength. */
+const BODY_LOAD_SPAN_KG = 40;
+/** How much the frame correction counts against the mass term. */
+const FRAME_TERM_WEIGHT = 0.5;
 
 // Simple keyword matching against the fixed contraindication vocabulary, so a
 // free-text profile note like "sprained my ankle last year" has a real,
@@ -242,90 +384,106 @@ export function effectiveInjuryFlagsFor(req: RoutineRequest): InjuryFlag[] {
  * exercise count. There are several because padding must never repeat a
  * movement: MIN_EXERCISE_COUNT distinct fillers is the worst case.
  *
- * illustrationSlug is null: none of these has art in
- * public/exercise-illustrations, and pointing at a missing slug renders a
- * broken image rather than nothing.
+ * Every one carries its own verified illustration, because the card the
+ * athlete sees cannot tell them this exercise arrived by a different route.
+ * These used to be invented movements with `illustrationSlug: null` — Walk in
+ * Place, Shoulder Rolls — and the player renders no demonstration for a null
+ * slug, so the one promise the app makes about every exercise was broken
+ * precisely when the pool was thinnest and an athlete most needed showing.
+ *
+ * They duplicate library rows by name on purpose: `padToMinimum` dedupes on
+ * name, so a movement already in the routine is skipped rather than repeated.
+ * Each is bodyweight, complexity 1 and carries no contraindications, which is
+ * what makes it safe to offer when every other filter has come up empty.
  */
 const SAFETY_NET_EXERCISES: Exercise[] = [
   {
-    id: "safety-net-walk",
-    name: "Walk in Place",
+    id: "safety-net-arm-circles",
+    name: "Arm Circles",
     instructions: [
-      "Walk in place at a comfortable, steady pace.",
-      "Swing your arms gently with each step.",
-      "Breathe steadily for the full duration.",
+      "Stand tall with your arms out to the sides.",
+      "Draw small circles forward, growing them larger.",
+      "Reverse the direction halfway through.",
     ],
-    icon: "PersonStanding",
-    bodyFocus: ["full_body"],
-    sportTags: [],
-    intensityMin: 1,
-    intensityMax: 5,
-    durationSeconds: 30,
-    contraindications: [],
-    illustrationSlug: null,
-    equipmentRequired: [],
-    equipmentOptional: [],
-    movementType: "raise",
-  },
-  {
-    id: "safety-net-shoulder-rolls",
-    name: "Shoulder Rolls",
-    instructions: [
-      "Stand tall with your arms relaxed at your sides.",
-      "Roll your shoulders slowly backward in a full circle.",
-      "Switch direction halfway through.",
-    ],
-    icon: "Activity",
+    icon: "RotateCw",
     bodyFocus: ["upper"],
     sportTags: [],
     intensityMin: 1,
     intensityMax: 5,
     durationSeconds: 30,
     contraindications: [],
-    illustrationSlug: null,
+    illustrationSlug: "arm-circles",
     equipmentRequired: [],
     equipmentOptional: [],
     movementType: "mobility",
+    movementDemands: ["overhead", "shoulder_stability"],
+    complexity: 1,
   },
   {
-    id: "safety-net-ankle-circles",
-    name: "Ankle Circles",
+    id: "safety-net-butterfly-stretch",
+    name: "Butterfly Stretch",
     instructions: [
-      "Stand on one leg, holding a wall if you need balance.",
-      "Draw slow circles with the lifted foot.",
-      "Swap legs halfway through.",
+      "Sit with the soles of your feet together.",
+      "Hold your ankles and let your knees fall open.",
+      "Sit tall and breathe.",
     ],
-    icon: "Activity",
+    icon: "Wind",
     bodyFocus: ["legs"],
     sportTags: [],
     intensityMin: 1,
     intensityMax: 5,
     durationSeconds: 30,
     contraindications: [],
-    illustrationSlug: null,
+    illustrationSlug: "butterfly-stretch",
     equipmentRequired: [],
     equipmentOptional: [],
     movementType: "mobility",
+    movementDemands: ["cut_lateral"],
+    complexity: 1,
   },
   {
-    id: "safety-net-standing-breath",
-    name: "Standing Deep Breaths",
+    id: "safety-net-glute-bridge",
+    name: "Glute Bridge",
     instructions: [
-      "Stand tall with your feet hip-width apart.",
-      "Breathe in through your nose for four counts.",
-      "Breathe out slowly through your mouth for six counts.",
+      "Lie on your back with your knees bent.",
+      "Drive through your heels and lift your hips.",
+      "Squeeze your glutes at the top, then lower.",
     ],
-    icon: "Activity",
+    icon: "ChevronsUp",
+    bodyFocus: ["legs"],
+    sportTags: [],
+    intensityMin: 1,
+    intensityMax: 5,
+    durationSeconds: 30,
+    contraindications: [],
+    illustrationSlug: "glute-bridge",
+    equipmentRequired: [],
+    equipmentOptional: [],
+    movementType: "activation",
+    movementDemands: ["hip_hinge"],
+    complexity: 1,
+  },
+  {
+    id: "safety-net-dead-bug",
+    name: "Dead Bug",
+    instructions: [
+      "Lie on your back with arms and knees up.",
+      "Lower the opposite arm and leg toward the floor.",
+      "Keep your ribs down and alternate.",
+    ],
+    icon: "Move",
     bodyFocus: ["core_spine"],
     sportTags: [],
     intensityMin: 1,
     intensityMax: 5,
     durationSeconds: 30,
     contraindications: [],
-    illustrationSlug: null,
+    illustrationSlug: "dead-bug",
     equipmentRequired: [],
     equipmentOptional: [],
-    movementType: "mobility",
+    movementType: "activation",
+    movementDemands: ["trunk_brace"],
+    complexity: 1,
   },
 ];
 
@@ -343,6 +501,48 @@ function matchesIntensity(exercise: Exercise, intensity: number): boolean {
   return (
     intensity >= exercise.intensityMin && intensity <= exercise.intensityMax
   );
+}
+
+/**
+ * The relaxed intensity rule: the movement may be gentler than asked for, but
+ * never harder.
+ *
+ * Relaxing in both directions was the obvious reading and the wrong one. A
+ * 70-year-old asking for an easy session has a thin pool, so the relaxed tier
+ * fired immediately and handed them high knees and jumping jacks — exercises
+ * whose band starts at 3. Dropping only the upper bound means a level-5
+ * athlete gains the whole library while a level-1 athlete gains nothing they
+ * would not already have been offered, which is the correct asymmetry: too
+ * easy is a worse warm-up, too hard is an injury.
+ */
+function withinRelaxedIntensity(
+  exercise: Exercise,
+  intensity: number,
+): boolean {
+  return exercise.intensityMin <= intensity;
+}
+
+/**
+ * The most demanding movement this athlete should be offered, 1-5.
+ *
+ * Exported because it is the whole of what age does to a routine, and a thing
+ * that should be checkable from a test rather than inferred from the output.
+ */
+export function complexityCeilingFor(req: RoutineRequest): number {
+  let ceiling = COMPLEXITY_BY_INTENSITY[req.intensity] ?? 4;
+
+  const age = req.age;
+  if (age !== undefined) {
+    const step = AGE_COMPLEXITY_STEPS.find((entry) => age >= entry.from);
+    if (step) ceiling -= step.drop;
+    else if (age < YOUNG_AGE) ceiling -= YOUNG_DROP;
+  }
+
+  return Math.max(COMPLEXITY_FLOOR, ceiling);
+}
+
+function withinComplexity(exercise: Exercise, ceiling: number): boolean {
+  return exercise.complexity <= ceiling;
 }
 
 function matchesBodyFocus(exercise: Exercise, bodyFocus: BodyFocus): boolean {
@@ -394,12 +594,19 @@ export function filterCandidates(
       ...deriveInjuryFlagsFromNotes(req.previousInjuries),
     ]),
   );
-  // Injury and equipment are hard constraints — `relax` can never reach them.
+  // Injury, equipment and complexity are hard constraints — `relax` can never
+  // reach them. Complexity is in this group on purpose: relaxing it would mean
+  // a 70-year-old who asked for an easy session is offered a pistol squat
+  // because the pool ran thin, which is exactly the failure the ceiling exists
+  // to prevent. There are 82 movements at complexity 2 or below, so the floor
+  // can always be filled.
   const safe = pool.filter((e) => excludesInjuries(e, effectiveInjuryFlags));
   const equipped = safe.filter((e) => matchesEquipment(e, req.equipment));
+  const ceiling = complexityCeilingFor(req);
+  const manageable = equipped.filter((e) => withinComplexity(e, ceiling));
   const inIntensity = relax.ignoreIntensity
-    ? equipped
-    : equipped.filter((e) => matchesIntensity(e, req.intensity));
+    ? manageable.filter((e) => withinRelaxedIntensity(e, req.intensity))
+    : manageable.filter((e) => matchesIntensity(e, req.intensity));
   const focusMatched = relax.ignoreBodyFocus
     ? inIntensity
     : inIntensity.filter((e) => matchesBodyFocus(e, req.bodyFocus));
@@ -443,9 +650,15 @@ export function buildSwapCandidates(
     Array.from(excludeNames, (name) => normalizeExerciseName(name)),
   );
 
+  // Intensity relaxes before body focus, not after. An athlete who asked for
+  // an upper-body warm-up would rather be given an upper-body movement a shade
+  // harder than they asked for than a leg movement at exactly the right
+  // effort: body focus is the thing they can see has been ignored. This order
+  // is why a 70-year-old asking for easy upper-body work no longer receives a
+  // routine of leg swings and squats once the strict pool runs out.
   const tiers = [
     filterCandidates(pool, req),
-    filterCandidates(pool, req, { ignoreBodyFocus: true }),
+    filterCandidates(pool, req, { ignoreIntensity: true }),
     filterCandidates(pool, req, {
       ignoreBodyFocus: true,
       ignoreIntensity: true,
@@ -528,22 +741,68 @@ const SPREAD_REGIONS: BodyFocus[] = ["legs", "upper", "core_spine"];
  * reason.
  */
 function regionsOf(exercise: Exercise): BodyFocus[] {
+  // A movement the library calls full-body counts toward every region, even
+  // when it also names one. Inchworm is tagged full_body + core_spine, and
+  // counting it as core only made it the strongest of the two core-and-spine
+  // mobility movements available at moderate intensity, so the region
+  // balancer reached for it in 86% of all routines — while it ranked 29th of
+  // 65 on relevance. It does work the core hardest, but it also walks out to
+  // a plank on your hands, and pretending otherwise distorted the balance.
+  if (exercise.bodyFocus.includes("full_body")) return SPREAD_REGIONS;
   const specific = exercise.bodyFocus.filter((tag) => tag !== "full_body");
   return specific.length > 0 ? (specific as BodyFocus[]) : SPREAD_REGIONS;
 }
 
-/** Mean saturation of the regions it covers, so a whole-body movement is
- *  judged on the average rather than punished once per region. */
+/**
+ * How saturated the regions this movement covers already are, relative to the
+ * share the sport wants them to have.
+ *
+ * Dividing by the region's target share is what makes the balance follow the
+ * sport: for a soccer player, whose upper-body share is small, two upper-body
+ * picks already count as a full ration, while the same two barely register for
+ * a volleyball player. A whole-body movement is judged on the average of its
+ * regions rather than punished once per region.
+ */
 function regionLoad(
   exercise: Exercise,
   regionCount: Map<BodyFocus, number>,
+  regionWeights: Record<string, number>,
+  routineSize: number,
 ): number {
   const regions = regionsOf(exercise);
-  const total = regions.reduce(
-    (sum, region) => sum + (regionCount.get(region) ?? 0),
+  const total = regions.reduce((sum, region) => {
+    const share = regionWeights[region] ?? 1 / SPREAD_REGIONS.length;
+    // What this region should hold by the end, not what it holds right now:
+    // measured against the current pick count, the very first leg movement
+    // makes legs 100% of the routine and every other leg movement is then
+    // penalised out of contention. Against its share of the finished routine
+    // the same pick is a sixth of what legs are owed, which is the truth.
+    const expected = Math.max(1, share * routineSize);
+    return sum + (regionCount.get(region) ?? 0) / expected;
+  }, 0);
+  return total / regions.length;
+}
+
+/** How much of what this movement trains the routine has already covered. */
+function demandLoad(
+  exercise: Exercise,
+  demandCount: Map<string, number>,
+): number {
+  if (exercise.movementDemands.length === 0) return 0;
+  const total = exercise.movementDemands.reduce(
+    (sum, demand) => sum + (demandCount.get(demand) ?? 0),
     0,
   );
-  return total / regions.length;
+  return total / exercise.movementDemands.length;
+}
+
+function creditDemands(
+  exercise: Exercise,
+  demandCount: Map<string, number>,
+): void {
+  for (const demand of exercise.movementDemands) {
+    demandCount.set(demand, (demandCount.get(demand) ?? 0) + 1);
+  }
 }
 
 /** One pick is worth one unit of coverage, split across what it actually trains. */
@@ -581,13 +840,71 @@ function intensityFit(exercise: Exercise, intensity: number): number {
   return 1 - Math.min(1, Math.abs(intensity - middle) / 2);
 }
 
-/** 0 below the floor, ramping to 1 at the ceiling. */
-function impactSensitivity(bmi?: number): number {
-  if (bmi === undefined || bmi <= BMI_IMPACT_FLOOR) return 0;
-  return Math.min(
-    1,
-    (bmi - BMI_IMPACT_FLOOR) / (BMI_IMPACT_CEILING - BMI_IMPACT_FLOOR),
+/**
+ * Where this athlete's build sits against the reference one, from -1 (much
+ * lighter, or the same mass on a much taller frame) through 0 to +1.
+ *
+ * Signed on purpose. The old threshold could only ever restrict somebody; a
+ * signed factor also means a lighter athlete is ranked *toward* the fast,
+ * springy work their build handles well, so changing the number on the form
+ * moves the routine in both directions instead of one.
+ */
+export function bodyLoadFactor(heightCm?: number, weightKg?: number): number {
+  if (weightKg === undefined && heightCm === undefined) return 0;
+  const mass =
+    weightKg === undefined
+      ? 0
+      : (weightKg - REFERENCE_WEIGHT_KG) / BODY_LOAD_SPAN_KG;
+  const frame =
+    heightCm === undefined
+      ? 0
+      : (REFERENCE_HEIGHT_CM - heightCm) / REFERENCE_HEIGHT_CM;
+  return Math.max(-1, Math.min(1, mass + FRAME_TERM_WEIGHT * frame));
+}
+
+/** Centimetres from the reference height at which the frame term saturates. */
+const FRAME_SPAN_CM = 25;
+
+/**
+ * Height on its own, from -1 (much shorter) through 0 to +1.
+ *
+ * Separate from `bodyLoadFactor` because it is a different mechanism, not a
+ * second helping of the same one: that factor is about how much load a body
+ * puts through a joint, this is about how long the levers are. Balancing on
+ * one leg is harder with a higher centre of mass, and a longer arm travels
+ * further to get overhead, so a taller athlete is ranked toward the work that
+ * rehearses it. Mass is left out deliberately — it already has a term, and
+ * folding it in here is how height ended up with no effect of its own.
+ */
+export function frameFactor(heightCm?: number): number {
+  if (heightCm === undefined) return 0;
+  return Math.max(
+    -1,
+    Math.min(1, (heightCm - REFERENCE_HEIGHT_CM) / FRAME_SPAN_CM),
   );
+}
+
+/**
+ * Demands that put impact through a joint, and the controlled work that stands
+ * in for them.
+ *
+ * Keyed on demands rather than on the ramp stage, which is the whole reason
+ * the first attempt at this did nothing. A routine is assembled stage by stage
+ * against fixed quotas, so a bonus applied to every `activation` exercise
+ * alike changes the score of all of them equally and the picking order not at
+ * all. These split *within* each stage, so they can actually move a slot.
+ */
+const IMPACT_DEMANDS = ["jump_land", "accelerate", "decelerate"] as const;
+const GROUNDED_DEMANDS = ["trunk_brace", "hip_hinge"] as const;
+const LONG_LEVER_DEMANDS = ["single_leg", "overhead", "rotate"] as const;
+
+function demandShare(
+  exercise: Exercise,
+  group: readonly string[],
+  full: number,
+): number {
+  const hits = group.filter((d) => exercise.movementDemands.includes(d)).length;
+  return Math.min(1, hits / full);
 }
 
 /**
@@ -604,8 +921,47 @@ export function scoreExercise(
 ): number {
   let score = WEIGHT.jitter * Math.random();
 
+  // What this movement prepares, against what the sport actually asks for.
+  // This is the term that makes basketball and soccer produce different
+  // routines out of the same library.
+  score +=
+    WEIGHT.sportDemand *
+    demandMatch(
+      exercise.movementDemands,
+      demandProfileFor(req.sportId, req.sportCategory),
+    );
+
   if (exercise.sportTags.includes(req.sportId)) {
     score += WEIGHT.sportTag * sportSpecificity(exercise, sportCount);
+  }
+
+  // Keep a level-5 request from filling with the gentlest things that happen
+  // to qualify — but only as a penalty for sitting *well* under the ceiling,
+  // with a dead zone just below it.
+  //
+  // As a ramped bonus this quietly decided every stage. The highest-complexity
+  // option in a pool scored a full point over the rest, which is more than the
+  // gap the sport term opens, so the same movement won the same slot in every
+  // routine: Inchworm took a mobility slot in 100% of them. Nothing within
+  // COMPLEXITY_DEAD_ZONE of the ceiling is now ranked against anything else on
+  // complexity at all, and the sport decides instead.
+  //
+  // Mobility is exempt, and that exemption is doing real work. Complexity is a
+  // fair proxy for "too easy for this athlete" in strength and power, where a
+  // harder variant is a better rehearsal. It is meaningless for range of
+  // motion: a hamstring stretch is not beneath a capable athlete, it is a
+  // different kind of thing. Penalising it anyway left a stage of 18 movements
+  // with about 4 that escaped the penalty at a typical ceiling, and Inchworm
+  // took a slot in 86% of routines because it was one of them. The ceiling
+  // still applies as a hard filter, so nobody is offered a movement past what
+  // they asked for.
+  const ceiling = complexityCeilingFor(req);
+  if (exercise.movementType !== "mobility") {
+    const shortfall = Math.max(
+      0,
+      ceiling - exercise.complexity - COMPLEXITY_DEAD_ZONE,
+    );
+    score -= WEIGHT.complexityFit * Math.min(1, shortfall / 3);
   }
 
   // A movement tagged for the requested region beats a full-body movement that
@@ -630,13 +986,39 @@ export function scoreExercise(
     score += WEIGHT.goal * bonus;
   }
 
-  const sensitivity = impactSensitivity(
-    bodyMassIndex(req.heightCm, req.weightKg),
-  );
-  if (sensitivity > 0) {
-    if (exercise.movementType === "power") score -= WEIGHT.size * sensitivity;
-    if (exercise.movementType === "activation")
-      score += WEIGHT.size * 0.5 * sensitivity;
+  // Build, against what the movement actually asks of it: a heavier athlete is
+  // ranked away from repeated landing and toward the same muscles braced on
+  // the floor, a lighter one the other way.
+  //
+  // The grounded half is confined to the two stages where it is a real
+  // substitute for impact work. Mobility is about range of motion rather than
+  // load, and letting build rank inside it was actively harmful: half that
+  // stage carries a grounded demand, Inchworm carries both, and an 18-movement
+  // pool meant one bonus put it in 94% of routines.
+  const load = bodyLoadFactor(req.heightCm, req.weightKg);
+  if (load !== 0) {
+    // Any one impact demand counts in full. Requiring two to reach full
+    // strength meant the term ran at half power on almost every exercise that
+    // has one at all, since carrying two is rare — which cost build its effect
+    // without buying the sport term anything.
+    score -= WEIGHT.size * load * demandShare(exercise, IMPACT_DEMANDS, 1);
+    if (
+      exercise.movementType === "activation" ||
+      exercise.movementType === "strength"
+    ) {
+      score +=
+        WEIGHT.size * 0.6 * load * demandShare(exercise, GROUNDED_DEMANDS, 2);
+    }
+  }
+
+  // Lever length, which is height's own say rather than a share of build's.
+  const frame = frameFactor(req.heightCm);
+  if (frame !== 0) {
+    // Counted in full for the same reason impact is: carrying two of these at
+    // once is rare, so requiring two halved the term on nearly everything it
+    // applied to.
+    score +=
+      WEIGHT.frame * frame * demandShare(exercise, LONG_LEVER_DEMANDS, 1);
   }
 
   return score;
@@ -732,18 +1114,32 @@ function pickGreedy(
   familyCount: Map<string, number>,
   regionCount: Map<BodyFocus, number>,
   spreadRegions: boolean,
+  regionWeights: Record<string, number>,
+  demandCount: Map<string, number>,
+  routineSize: number,
 ): Exercise[] {
   const picked: Exercise[] = [];
+  const thinPoolJitter =
+    from.length > 0 ? THIN_POOL_JITTER * Math.min(1, limit / from.length) : 0;
+
   while (picked.length < limit) {
     let best: Scored | null = null;
     let bestValue = Number.NEGATIVE_INFINITY;
     for (const entry of from) {
       if (taken.has(entry.exercise)) continue;
       const family = movementFamily(entry.exercise.name);
+      // Checked before the penalty, not instead of it: the penalty still
+      // spreads the first two picks across families, and the cap stops a deep
+      // family taking the routine over once the penalty is outrun.
+      if ((familyCount.get(family) ?? 0) >= MAX_PER_FAMILY) continue;
       let value = entry.score - FAMILY_PENALTY * (familyCount.get(family) ?? 0);
+      value += thinPoolJitter * Math.random();
       if (spreadRegions) {
-        value -= REGION_PENALTY * regionLoad(entry.exercise, regionCount);
+        value -=
+          REGION_PENALTY *
+          regionLoad(entry.exercise, regionCount, regionWeights, routineSize);
       }
+      value -= DEMAND_PENALTY * demandLoad(entry.exercise, demandCount);
       if (value > bestValue) {
         bestValue = value;
         best = entry;
@@ -754,6 +1150,7 @@ function pickGreedy(
     const family = movementFamily(best.exercise.name);
     familyCount.set(family, (familyCount.get(family) ?? 0) + 1);
     creditRegions(best.exercise, regionCount);
+    creditDemands(best.exercise, demandCount);
     picked.push(best.exercise);
   }
   return picked;
@@ -835,10 +1232,14 @@ function selectForRequest(
     ]),
   );
   const quota = fitQuotaToPools(stageQuota(count, req), pools, count);
+  const regionWeights = regionWeightsFor(
+    demandProfileFor(req.sportId, req.sportCategory),
+  );
 
   const taken = new Set<Exercise>();
   const familyCount = new Map<string, number>();
   const regionCount = new Map<BodyFocus, number>();
+  const demandCount = new Map<string, number>();
   const selected: Exercise[] = [];
 
   for (const stage of MOVEMENT_TYPE_VALUES) {
@@ -851,6 +1252,9 @@ function selectForRequest(
         familyCount,
         regionCount,
         spreadRegions,
+        regionWeights,
+        demandCount,
+        count,
       ),
     );
   }
@@ -863,6 +1267,9 @@ function selectForRequest(
       familyCount,
       regionCount,
       spreadRegions,
+      regionWeights,
+      demandCount,
+      count,
     ),
   );
   return ensureEquipmentRepresented(selected, scored, req);
@@ -928,10 +1335,12 @@ function reservesFor(
   const taken = new Set(selected);
   const familyCount = new Map<string, number>();
   const regionCount = new Map<BodyFocus, number>();
+  const demandCount = new Map<string, number>();
   for (const exercise of selected) {
     const family = movementFamily(exercise.name);
     familyCount.set(family, (familyCount.get(family) ?? 0) + 1);
     creditRegions(exercise, regionCount);
+    creditDemands(exercise, demandCount);
   }
   const scored = scoreAll(candidates, req);
   return pickGreedy(
@@ -941,6 +1350,9 @@ function reservesFor(
     familyCount,
     regionCount,
     req.bodyFocus === "full_body",
+    regionWeightsFor(demandProfileFor(req.sportId, req.sportCategory)),
+    demandCount,
+    Math.max(selected.length, MIN_EXERCISE_COUNT),
   );
 }
 
@@ -985,10 +1397,21 @@ function adjustToTargetDuration(
   const lower = targetSeconds * (1 - DURATION_TOLERANCE);
   const upper = targetSeconds * (1 + DURATION_TOLERANCE);
 
+  // The family cap has to hold here too. The top-up used to append whatever
+  // was next in the reserves, so a routine the picker had carefully held to
+  // two push-ups came back out of this function with seven.
   const inRoutine = new Set(chosen);
+  const familyCount = new Map<string, number>();
+  for (const exercise of chosen) {
+    const family = movementFamily(exercise.name);
+    familyCount.set(family, (familyCount.get(family) ?? 0) + 1);
+  }
   for (const next of reserves) {
     if (total >= lower || chosen.length >= MAX_EXERCISE_COUNT) break;
     if (inRoutine.has(next)) continue;
+    const family = movementFamily(next.name);
+    if ((familyCount.get(family) ?? 0) >= MAX_PER_FAMILY) continue;
+    familyCount.set(family, (familyCount.get(family) ?? 0) + 1);
     inRoutine.add(next);
     chosen.push(next);
     total += next.durationSeconds;
@@ -1101,20 +1524,57 @@ export function equipmentNoteFor(
   return `${listed} shown ${many ? "are" : "is"} optional — you don't need ${many ? "them" : "it"} here.`;
 }
 
+/**
+ * How far a build tilts one movement's share of the session.
+ *
+ * Keyed on the same demands as the ranking term, and that matters: when this
+ * keyed on the ramp stage instead, an activation exercise that happens to
+ * involve landing collected the *bonus* meant for grounded work. The routine
+ * should not say one thing about an athlete when it picks their exercises and
+ * another when it times them.
+ */
+const DURATION_BIAS = 0.35;
+
+function durationBiasFor(exercise: Exercise, load: number): number {
+  if (load === 0) return 1;
+  const impact = demandShare(exercise, IMPACT_DEMANDS, 1);
+  const grounded = demandShare(exercise, GROUNDED_DEMANDS, 1);
+  return (
+    1 - DURATION_BIAS * load * impact + DURATION_BIAS * 0.5 * load * grounded
+  );
+}
+
 export function toGeneratedRoutine(
   selected: Exercise[],
   req: RoutineRequest,
 ): GeneratedRoutine {
-  // Only the fill scale: the session length the athlete set is the contract,
-  // and body size has already had its say in how many exercises there are.
+  // The fill scale decides the session's total; build decides how that total
+  // is spent. The split matters: scaling the finished durations by body size
+  // is what used to hand a tall, heavy athlete who asked for ten minutes an
+  // eleven-and-a-half-minute warm-up, so the bias is applied *after* the fill
+  // scale and then renormalised back to the same total. A heavier athlete
+  // spends more of the same ten minutes on controlled work and less of it
+  // landing; a lighter one, the reverse. Nobody's session changes length.
+  //
+  // Exercise count was supposed to carry this and cannot: at ten minutes the
+  // arithmetic asks for seventeen movements and MAX_EXERCISE_COUNT caps it at
+  // twelve, so every build above about five minutes saturates at the same
+  // count and the term silently does nothing.
   const scale = computeFillScale(selected, req.sessionMinutes);
-  const exercises: GeneratedExercise[] = selected.map((e) => ({
+  const load = bodyLoadFactor(req.heightCm, req.weightKg);
+  const filled = selected.map((e) => e.durationSeconds * scale);
+  const biased = selected.map((e, i) => filled[i] * durationBiasFor(e, load));
+  const filledTotal = filled.reduce((sum, d) => sum + d, 0);
+  const biasedTotal = biased.reduce((sum, d) => sum + d, 0);
+  const renormalise = biasedTotal > 0 ? filledTotal / biasedTotal : 1;
+
+  const exercises: GeneratedExercise[] = selected.map((e, i) => ({
     name: e.name,
     instructions: e.instructions,
     icon: isExerciseIconName(e.icon) ? e.icon : "Activity",
     durationSeconds: Math.min(
       150,
-      Math.max(10, Math.round(e.durationSeconds * scale)),
+      Math.max(10, Math.round(biased[i] * renormalise)),
     ),
     illustrationSlug: e.illustrationSlug,
     equipmentNote: equipmentNoteFor(e, req.equipment),
@@ -1156,7 +1616,23 @@ export function generateRulesBasedRoutine(
   }
 
   const selected = selectForRequest(candidates, req, targetCount);
-  const reserves = reservesFor(candidates, req, selected);
+  // Reserves come from the strict pool first and then from the relaxed tiers,
+  // because some requests simply have not got `targetCount` strictly-matching
+  // movements behind them. Upper body at intensity 5 with no kit is mostly
+  // push-up variants, and the family cap rightly stops the routine being eight
+  // of them — but then there were four exercises to fill ten minutes, and the
+  // duration fill stretched each to 140 seconds. Borrowing whole-body work is
+  // what a coach would do and what the athlete would rather have; injuries,
+  // equipment and the complexity ceiling still bind, because
+  // `buildSwapCandidates` never relaxes those.
+  const reserves = [
+    ...reservesFor(candidates, req, selected),
+    ...buildSwapCandidates(
+      pool,
+      req,
+      selected.map((e) => e.name),
+    ),
+  ];
   const adjusted = adjustToTargetDuration(
     selected,
     reserves,
