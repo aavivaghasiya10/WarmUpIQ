@@ -146,6 +146,12 @@ export const RoutineRequestSchema = z.object({
    * mobility and activation work, performance buys more strength and power.
    */
   primaryGoal: z.enum(PRIMARY_GOAL_VALUES).optional(),
+  /**
+   * The chosen sport's category, resolved server-side from the catalog. Only
+   * used to pick a demand profile for a sport that hasn't got its own, so a
+   * sport nobody has profiled still ranks against something sensible.
+   */
+  sportCategory: z.string().optional(),
 });
 export type RoutineRequest = z.infer<typeof RoutineRequestSchema>;
 
@@ -159,6 +165,7 @@ export const RoutineRequestInputSchema = RoutineRequestSchema.omit({
   age: true,
   previousInjuries: true,
   primaryGoal: true,
+  sportCategory: true,
   // Derived from injuryNotes server-side, so a client can't clear its own
   // injury exclusions by sending an empty list.
   injuryFlags: true,
@@ -167,9 +174,13 @@ export type RoutineRequestInput = z.infer<typeof RoutineRequestInputSchema>;
 
 // Icon is constrained to the fixed lucide allowlist so the UI never renders
 // an unknown/broken icon regardless of which path (rules engine or AI) produced it.
-// illustrationSlug is only ever set by the rules engine (from the curated
-// exercise pool) — AI-fallback exercises don't have one and render without
-// a demo illustration.
+// illustrationSlug carries the verified demonstration for the movement, and
+// every path that produces a GeneratedExercise sets it: the rules engine and
+// the duration top-up draw from the curated pool, the AI fallback *selects
+// from that same pool* rather than inventing movements, and the safety-net
+// fillers carry their own slugs. So an exercise reaching the athlete without a
+// demonstration is a bug, not a degraded mode — `npm run check:illustrations`
+// holds the library end of that promise.
 export const GeneratedExerciseSchema = z.object({
   name: z.string().min(1).max(80),
   instructions: z.array(z.string().min(1).max(200)).min(2).max(6),
@@ -215,6 +226,20 @@ export interface Exercise {
   durationSeconds: number;
   contraindications: string[];
   illustrationSlug: string | null;
+  /**
+   * The athletic qualities this movement prepares, from the vocabulary in
+   * `~/lib/warmup/sport-demands`. Matched against the chosen sport's demand
+   * profile, which is what makes a basketball warm-up differ from a soccer
+   * one by something other than a list of tags.
+   */
+  movementDemands: string[];
+  /**
+   * Skill and joint load, 1-5 — how much coordination, range and tissue
+   * tolerance the movement asks for. Distinct from intensity, which is how
+   * hard the athlete wants to work: a jump squat is hard but simple, a pistol
+   * squat is the same muscles with a demand most people can't meet.
+   */
+  complexity: number;
   /** Everything needed to perform it. Empty means the floor and nothing else. */
   equipmentRequired: string[];
   /**

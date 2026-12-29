@@ -38,8 +38,14 @@ function* walk(dir) {
 
 function seedSlugs() {
   const sql = readFileSync(SEED, "utf8");
+  // The slug is the last quoted string before the trailing demand array and
+  // complexity, so it is anchored off `movement_type` rather than off the end
+  // of the row — the row has grown a tail twice now, and anchoring on the end
+  // silently parsed zero exercises each time.
   const rows = [
-    ...sql.matchAll(/^\('((?:[^']|'')+)',.*?'([a-z0-9-]+)'\),?;?$/gm),
+    ...sql.matchAll(
+      /^\('((?:[^']|'')+)',.*?'(?:raise|mobility|activation|strength|power)', '([a-z0-9-]+)'/gm,
+    ),
   ];
   return rows.map(([, name, slug]) => ({
     name: name.replace(/''/g, "'"),

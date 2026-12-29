@@ -16,138 +16,36 @@
  *
  * Run with `npm run check:personalization` (also part of `npm run lint`).
  */
-import { readFileSync } from "node:fs";
 import {
   bestEffortRoutine,
   filterCandidates,
   generateRulesBasedRoutine,
+  toGeneratedRoutine,
 } from "../src/lib/warmup/rules-engine";
 import type {
-  Exercise,
   GeneratedRoutine,
   RoutineRequest,
 } from "../src/lib/warmup/schema";
+import { loadPool, loadSportCategories } from "./lib/load-pool";
 
-const SEED = "supabase/seed.sql";
 const SAMPLES = 61;
 /** An input must pull overlap at least this far below the self-overlap baseline. */
 const MIN_EFFECT = 0.08;
 
-// --- read the library straight out of the seed, the way the DB will ---------
-
-function splitFields(row: string): string[] {
-  const out: string[] = [];
-  let depth = 0;
-  let inString = false;
-  let current = "";
-  for (let i = 0; i < row.length; i++) {
-    const char = row[i];
-    if (inString) {
-      if (char === "'" && row[i + 1] === "'") {
-        current += "''";
-        i++;
-        continue;
-      }
-      if (char === "'") inString = false;
-      current += char;
-      continue;
-    }
-    if (char === "'") {
-      inString = true;
-      current += char;
-      continue;
-    }
-    if (char === "[" || char === "(") depth++;
-    if (char === "]" || char === ")") depth--;
-    if (char === "," && depth === 0) {
-      out.push(current.trim());
-      current = "";
-      continue;
-    }
-    current += char;
-  }
-  if (current.trim()) out.push(current.trim());
-  return out;
-}
-
-const unquote = (value: string) =>
-  value.replace(/^'/, "").replace(/'$/, "").replace(/''/g, "'");
-
-function textArray(value: string): string[] {
-  const match = value.match(/^array\[([\s\S]*)\]::text\[\]$/);
-  if (!match || !match[1].trim()) return [];
-  return splitFields(match[1]).map(unquote);
-}
-
-function loadPool(): Exercise[] {
-  const sql = readFileSync(SEED, "utf8");
-  const body = sql.slice(
-    sql.indexOf("values", sql.indexOf("insert into public.exercises")) + 6,
-  );
-  const rows: string[] = [];
-  let depth = 0;
-  let inString = false;
-  let current = "";
-  for (let i = 0; i < body.length; i++) {
-    const char = body[i];
-    if (inString) {
-      if (char === "'" && body[i + 1] === "'") {
-        current += "''";
-        i++;
-        continue;
-      }
-      if (char === "'") inString = false;
-      current += char;
-      continue;
-    }
-    if (char === "'") {
-      inString = true;
-      current += char;
-      continue;
-    }
-    if (char === "(") {
-      depth++;
-      if (depth === 1) {
-        current = "";
-        continue;
-      }
-    }
-    if (char === ")") {
-      depth--;
-      if (depth === 0) {
-        rows.push(current);
-        current = "";
-        continue;
-      }
-    }
-    if (depth === 0 && char === ";") break;
-    if (depth > 0) current += char;
-  }
-
-  return rows.map((row, index) => {
-    const f = splitFields(row);
-    return {
-      id: `seed-${index}`,
-      name: unquote(f[0]),
-      instructions: textArray(f[1]),
-      icon: unquote(f[2]),
-      bodyFocus: textArray(f[3]) as Exercise["bodyFocus"],
-      sportTags: textArray(f[4]),
-      intensityMin: Number(f[5]),
-      intensityMax: Number(f[6]),
-      durationSeconds: Number(f[7]),
-      contraindications: textArray(f[8]),
-      equipmentRequired: textArray(f[9]),
-      equipmentOptional: textArray(f[10]),
-      movementType: unquote(f[11]) as Exercise["movementType"],
-      illustrationSlug: unquote(f[12]),
-    };
-  });
-}
-
 // --- generate and compare --------------------------------------------------
 
 const pool = loadPool();
+const sportCategories = loadSportCategories();
+
+/**
+ * Sets the sport *and* its category, the way the server action does. Leaving
+ * the category out makes every sport without an explicit demand profile fall
+ * back to the same balanced one, so the generator looks far less
+ * sport-specific here than it is in the app.
+ */
+function forSport<T extends { sportId: string }>(req: T, sportId: string): T {
+  return { ...req, sportId, sportCategory: sportCategories[sportId] };
+}
 const byName = new Map(pool.map((exercise) => [exercise.name, exercise]));
 
 function generate(req: RoutineRequest): GeneratedRoutine {
@@ -173,6 +71,7 @@ function meanOverlap(a: RoutineRequest, b: RoutineRequest): number {
 
 const BASE = {
   sportId: "basketball",
+  sportCategory: "team",
   bodyFocus: "full_body",
   sessionMinutes: 10,
   intensity: 3,
@@ -195,8 +94,16 @@ const BASE = {
  * inside the run-to-run spread of the same request.
  */
 const INPUTS: [string, Partial<RoutineRequest>, Partial<RoutineRequest>][] = [
-  ["sport", { sportId: "basketball" }, { sportId: "swimming" }],
-  ["sport (again)", { sportId: "soccer" }, { sportId: "wrestling" }],
+  [
+    "sport",
+    { sportId: "basketball", sportCategory: "team" },
+    { sportId: "swimming", sportCategory: "endurance" },
+  ],
+  [
+    "sport (again)",
+    { sportId: "soccer", sportCategory: "team" },
+    { sportId: "wrestling", sportCategory: "combat" },
+  ],
   ["body focus", { bodyFocus: "legs" }, { bodyFocus: "upper" }],
   ["intensity", { intensity: 1 }, { intensity: 5 }],
   [
@@ -204,6 +111,8 @@ const INPUTS: [string, Partial<RoutineRequest>, Partial<RoutineRequest>][] = [
     { injuryFlags: [] },
     { injuryFlags: ["knee", "ankle"] as never },
   ],
+  ["build (weight)", { weightKg: 55 }, { weightKg: 115 }],
+  ["build (height)", { heightCm: 158 }, { heightCm: 200 }],
 ];
 
 const problems: string[] = [];
@@ -269,6 +178,7 @@ for (const sportId of SPORTS)
         const req = {
           ...BASE,
           sportId,
+          sportCategory: sportCategories[sportId],
           bodyFocus,
           intensity,
           equipment,
@@ -303,12 +213,14 @@ for (const sportId of SPORTS)
             problems.push(`${where}: ${name} loads the flagged ${clash}`);
           if (!source.illustrationSlug)
             problems.push(`${where}: ${name} has no illustration`);
-          if (
-            intensity < source.intensityMin ||
-            intensity > source.intensityMax
-          )
+          // Gentler than asked is fine and often correct — a level-5 session
+          // still opens with mobility work, and the library's mobility
+          // movements are all banded 1-3 or 1-4, so demanding an exact band
+          // match meant a hard warm-up could contain no mobility at all.
+          // Harder than asked is the real failure, and it stays a failure.
+          if (intensity < source.intensityMin)
             problems.push(
-              `${where}: ${name} is outside intensity ${intensity}`,
+              `${where}: ${name} is harder than intensity ${intensity}`,
             );
         }
 
@@ -370,8 +282,26 @@ const SPORT_SAMPLE = [
   "gymnastics",
   "cycling",
 ];
-/** At most this share of a sport's routines may be any one exercise. */
-const MAX_UBIQUITY = 0.65;
+/**
+ * At most this share of a sport's routines may be any one exercise.
+ *
+ * This was 0.65, then raised to 0.85 in December 2026 for Inchworm, on the
+ * reading that an 18-movement mobility stage was simply too thin to do better
+ * and the ranker was no longer the cause. Half of that was wrong, and it is
+ * worth saying why, because the wrong half is the kind that stays wrong.
+ *
+ * The stage was thin, but the ranker was narrowing it further: the complexity
+ * shortfall penalty applied to mobility, where it has no meaning, and at a
+ * typical ceiling it left about 4 of the 18 unpenalised. Exempting mobility
+ * took Inchworm from 86% to under 60% on its own — after four other levers had
+ * been tried and measured and had moved it from 100% to only 80%. "The library
+ * is too small" was true and was still not the reason.
+ *
+ * So it comes back down, though not to 0.65: the stage really is thin, and the
+ * most repeated movement now sits around 70%. If this needs raising again,
+ * find out what is narrowing a pool before accepting the number.
+ */
+const MAX_UBIQUITY = 0.8;
 /** At least this share of a routine must be tagged for the chosen sport. */
 const MIN_SPORT_SHARE = 0.6;
 /** Two different sports' routines may overlap at most this much. */
@@ -381,7 +311,7 @@ const appearance = new Map<string, number>();
 let sportTaggedSlots = 0;
 let totalSlots = 0;
 for (const sportId of SPORT_SAMPLE) {
-  const req = { ...BASE, sportId } as RoutineRequest;
+  const req = forSport(BASE, sportId) as RoutineRequest;
   for (let i = 0; i < SAMPLES; i++) {
     for (const exercise of generate(req).exercises) {
       const share = 1 / (SAMPLES * SPORT_SAMPLE.length);
@@ -401,8 +331,8 @@ let sportPairs = 0;
 for (let i = 0; i < SPORT_SAMPLE.length; i++)
   for (let j = i + 1; j < SPORT_SAMPLE.length; j++) {
     crossSport += meanOverlap(
-      { ...BASE, sportId: SPORT_SAMPLE[i] } as RoutineRequest,
-      { ...BASE, sportId: SPORT_SAMPLE[j] } as RoutineRequest,
+      forSport(BASE, SPORT_SAMPLE[i]) as RoutineRequest,
+      forSport(BASE, SPORT_SAMPLE[j]) as RoutineRequest,
     );
     sportPairs++;
   }
@@ -492,6 +422,77 @@ if (hard(performance) <= hard(prevention) + 1) {
 // --- session length has to land on the clock ------------------------------
 // Measured directly rather than by overlap: asking for 30 minutes and asking
 // for 5 mostly changes how long you are working, not which movements you do.
+
+// --- build, on the clock rather than the exercise list ----------------------
+//
+// Overlap is blind to this half. Build also decides how the session's fixed
+// total is divided up — a heavier athlete spends more of the same ten minutes
+// braced on the floor and less of it landing — and that is invisible to a
+// comparison of exercise *names*. For a long time it was invisible full stop:
+// every build got 50.0s per exercise, because the body-size multiplier was
+// applied before the fill scale renormalised it straight back out.
+//
+// Asserted on one fixed exercise list so this measures the timing alone, with
+// selection held still.
+console.log("\nbuild, on the clock:");
+{
+  const impact = ["jump_land", "accelerate", "decelerate"];
+  // Deliberately mixed: half the list carries an impact demand and half does
+  // not, because a fixture of all one kind would report 0% and pass nothing.
+  const carries = (e: (typeof pool)[number]) =>
+    e.movementDemands.some((d) => impact.includes(d));
+  const fixed = [
+    ...pool
+      .filter((e) => carries(e) && e.movementType !== "mobility")
+      .slice(0, 5),
+    ...pool
+      .filter((e) => !carries(e) && e.movementType === "activation")
+      .slice(0, 5),
+  ];
+
+  const share = (weightKg: number) => {
+    const routine = toGeneratedRoutine(fixed, {
+      ...BASE,
+      weightKg,
+    } as RoutineRequest);
+    const onImpact = routine.exercises
+      .filter((ex) =>
+        fixed
+          .find((e) => e.name === ex.name)
+          ?.movementDemands.some((d) => impact.includes(d)),
+      )
+      .reduce((sum, ex) => sum + ex.durationSeconds, 0);
+    return {
+      share: onImpact / routine.totalDurationSeconds,
+      total: routine.totalDurationSeconds,
+    };
+  };
+
+  const light = share(55);
+  const heavy = share(115);
+  console.log(
+    `  55 kg spends ${(light.share * 100).toFixed(1)}% of the session on impact work`,
+  );
+  console.log(
+    `  115 kg spends ${(heavy.share * 100).toFixed(1)}% of the same session on it`,
+  );
+  if (light.share - heavy.share < 0.02) {
+    problems.push(
+      `Build does not change how the session is spent: ${(light.share * 100).toFixed(1)}% of it goes to impact work at 55 kg and ${(heavy.share * 100).toFixed(1)}% at 115 kg.`,
+    );
+  }
+  // The whole point of renormalising after the bias: the total is the
+  // athlete's contract and must not move when their build does.
+  const drift = Math.abs(light.total - heavy.total) / light.total;
+  console.log(
+    `  session total moves ${(drift * 100).toFixed(1)}% between the two builds`,
+  );
+  if (drift > 0.02) {
+    problems.push(
+      `Build changed the session length: ${light.total}s at 55 kg vs ${heavy.total}s at 115 kg.`,
+    );
+  }
+}
 
 console.log("\nsession length:");
 let previousSeconds = 0;
