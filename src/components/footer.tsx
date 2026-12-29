@@ -70,36 +70,42 @@ export function Footer({ signedIn }: { signedIn: boolean }) {
             </nav>
           </div>
 
-          <p className="border-border border-t pt-6 text-[0.78rem] text-muted-foreground leading-relaxed">
-            Exercise illustrations adapted from{" "}
-            <a
-              href="https://bryllim.github.io/workout-guide/"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="underline underline-offset-2 hover:text-foreground"
-            >
-              Workout Guide
-            </a>{" "}
-            by Bryl Lim, in turn adapted from{" "}
-            <a
-              href="https://github.com/everkinetic/data"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="underline underline-offset-2 hover:text-foreground"
-            >
-              Everkinetic
-            </a>
-            , licensed{" "}
-            <a
-              href="https://creativecommons.org/licenses/by-sa/4.0/"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="underline underline-offset-2 hover:text-foreground"
-            >
-              CC BY-SA 4.0
-            </a>
-            .
-          </p>
+          <div className="flex flex-col gap-3 border-border border-t pt-6">
+            <p className="text-[0.78rem] text-muted-foreground leading-relaxed">
+              Created by Aavi Vaghasiya
+            </p>
+
+            <p className="text-[0.78rem] text-muted-foreground leading-relaxed">
+              Exercise illustrations adapted from{" "}
+              <a
+                href="https://bryllim.github.io/workout-guide/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline underline-offset-2 hover:text-foreground"
+              >
+                Workout Guide
+              </a>{" "}
+              by Bryl Lim, in turn adapted from{" "}
+              <a
+                href="https://github.com/everkinetic/data"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline underline-offset-2 hover:text-foreground"
+              >
+                Everkinetic
+              </a>
+              , licensed{" "}
+              <a
+                href="https://creativecommons.org/licenses/by-sa/4.0/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline underline-offset-2 hover:text-foreground"
+              >
+                CC BY-SA 4.0
+              </a>
+              .
+            </p>
+          </div>
         </div>
       </div>
     </footer>
